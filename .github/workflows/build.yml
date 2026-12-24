@@ -1,0 +1,43 @@
+name: build
+
+on:
+  push:
+    branches: [ci]
+
+defaults:
+  run:
+    shell: pwsh
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: '9.0.x'
+      - uses: potatoqualitee/mssqlsuite@v2
+        with:
+          install: sqlclient, localdb
+      - name: Database
+        run: sqlcmd -S "(localdb)\MSSQLLocalDB" -C -b -f 65001 -i db\schema.sql
+      - name: Build
+        run: dotnet build Sample.sln -c Debug
+      - name: Run and screenshots
+        run: |
+          New-Item -ItemType Directory -Force screens | Out-Null
+          Start-Process dotnet -ArgumentList 'bin\Debug\net9.0\Sample.API.dll','--urls','http://localhost:5000' `
+            -WorkingDirectory Sample.API -RedirectStandardOutput screens\api.log -RedirectStandardError screens\api-err.log
+          $up = $false
+          for ($i = 0; $i -lt 60 -and -not $up; $i++) {
+            try { Invoke-WebRequest http://localhost:5000/api/items -UseBasicParsing | Out-Null; $up = $true }
+            catch { Start-Sleep -Seconds 2 }
+          }
+          if (-not $up) { Get-Content screens\api.log, screens\api-err.log; exit 1 }
+          ./tools/screens.ps1 -Exe Sample.WPF\bin\Debug\net9.0-windows\Sample.WPF.exe -Out screens
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: screens
+          path: screens
